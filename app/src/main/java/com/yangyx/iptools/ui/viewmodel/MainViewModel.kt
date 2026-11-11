@@ -694,6 +694,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun runDnsQuery() {
         viewModelScope.launch {
             _isDnsQuerying.value = true
+            val isDefault = dnsServerChoice.value == "DEFAULT"
             val actualServer = when (dnsServerChoice.value) {
                 "DEFAULT" -> systemDnsServer.value
                 "CUSTOM" -> dnsCustomServer.value.ifBlank { systemDnsServer.value }
@@ -707,7 +708,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 digShort = digShort.value,
                 digTrace = digTrace.value,
                 digTcp = digTcp.value,
-                digRecurse = digRecurse.value
+                digRecurse = digRecurse.value,
+                isSystemDefault = isDefault
             )
             _dnsQueryResult.value = result
             _dnsResults.value = result.records

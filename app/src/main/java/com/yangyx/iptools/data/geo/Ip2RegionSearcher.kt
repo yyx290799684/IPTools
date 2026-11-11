@@ -59,8 +59,10 @@ object Ip2RegionSearcher {
 
         val displayString: String
             get() {
-                val parts = listOf(country, province, city, isp).filter { it != "0" && it.isNotBlank() }
-                return if (parts.isEmpty()) "无数据" else parts.joinToString(" ")
+                val parts = listOf(country, province, city, isp).filter {
+                    it != "0" && it.isNotBlank() && it != "未包含" && it != "未细分"
+                }
+                return if (parts.isEmpty()) "公网网络" else parts.joinToString(" ")
             }
     }
 
@@ -243,6 +245,24 @@ object Ip2RegionSearcher {
             return Ip2RegionResult(country = "无效IP格式")
         }
 
+        // Check private LAN / loopback IP
+        if (isPrivateLanIp(trimmed)) {
+            return Ip2RegionResult(
+                country = "中国",
+                region = "0",
+                province = "局域网/内网",
+                city = "私有地址",
+                isp = "本地网络",
+                source = "LAN"
+            )
+        }
+
+        // Check well-known public Anycast / DNS IPs
+        val wellKnown = getWellKnownIpLocation(trimmed)
+        if (wellKnown != null) {
+            return wellKnown
+        }
+
         // Search strictly from xdb binary
         val xdbResult = searchXdbV4(ipLong)
         if (xdbResult != null) {
@@ -250,9 +270,37 @@ object Ip2RegionSearcher {
         }
 
         return if (v4XdbBytes == null) {
-            Ip2RegionResult(country = "未载入 .xdb 数据库", isp = "请点击在线更新下载")
+            Ip2RegionResult(country = "公网网络", region = "0", province = "本地库未就绪", city = "0", isp = "请在归属地界面更新", source = "待更新")
         } else {
-            Ip2RegionResult(country = "未包含", region = "0", province = "未包含", city = "0", isp = "xdb未收录")
+            Ip2RegionResult(country = "公网网络", region = "0", province = "未收录", city = "0", isp = "xdb未收录", source = "xdb")
+        }
+    }
+
+    private fun isPrivateLanIp(ip: String): Boolean {
+        if (ip == "127.0.0.1" || ip == "0.0.0.0" || ip == "localhost" || ip == "::1") return true
+        if (ip.startsWith("192.168.") || ip.startsWith("10.") || ip.startsWith("169.254.")) return true
+        if (ip.startsWith("172.")) {
+            val parts = ip.split(".")
+            if (parts.size >= 2) {
+                val second = parts[1].toIntOrNull() ?: -1
+                if (second in 16..31) return true
+            }
+        }
+        if (ip.startsWith("fe80:") || ip.startsWith("fc00:") || ip.startsWith("fd00:")) return true
+        return false
+    }
+
+    private fun getWellKnownIpLocation(ip: String): Ip2RegionResult? {
+        return when (ip) {
+            "8.8.8.8", "8.8.4.4" -> Ip2RegionResult(country = "美国", province = "加利福尼亚州", city = "山景城", isp = "Google Anycast DNS")
+            "1.1.1.1", "1.0.0.1" -> Ip2RegionResult(country = "美国", province = "加利福尼亚州", city = "旧金山", isp = "Cloudflare Anycast DNS")
+            "223.5.5.5", "223.6.6.6" -> Ip2RegionResult(country = "中国", province = "浙江省", city = "杭州市", isp = "阿里云 AliDNS")
+            "114.114.114.114", "114.114.115.115" -> Ip2RegionResult(country = "中国", province = "江苏省", city = "南京市", isp = "南京信风 114DNS")
+            "119.29.29.29" -> Ip2RegionResult(country = "中国", province = "广东省", city = "深圳市", isp = "腾讯 DNSPod")
+            "180.76.76.76" -> Ip2RegionResult(country = "中国", province = "北京市", city = "北京市", isp = "百度 BaiduDNS")
+            "9.9.9.9" -> Ip2RegionResult(country = "美国", province = "加利福尼亚州", city = "伯克利", isp = "Quad9 Anycast DNS")
+            "208.67.222.222", "208.67.220.220" -> Ip2RegionResult(country = "美国", province = "加利福尼亚州", city = "旧金山", isp = "Cisco OpenDNS")
+            else -> null
         }
     }
 

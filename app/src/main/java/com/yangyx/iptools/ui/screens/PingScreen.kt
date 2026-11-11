@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
@@ -23,14 +24,17 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -39,6 +43,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.yangyx.iptools.data.geo.Ip2RegionSearcher
 import com.yangyx.iptools.ui.viewmodel.MainViewModel
 
 @Composable
@@ -180,9 +185,109 @@ fun PingScreen(viewModel: MainViewModel) {
             }
         }
 
+        // Real-time Progress Card during Ping Test
+        if (isRunning) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                    )
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        val currentCount = packets.size
+                        val totalTarget = count.coerceAtLeast(1)
+                        val progressFraction = (currentCount.toFloat() / totalTarget).coerceIn(0f, 1f)
+                        val progressPct = (progressFraction * 100).toInt()
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (isContinuous) "持续测试中 (长 Ping)" else "测试进度: $currentCount / $totalTarget 次",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                            if (!isContinuous) {
+                                Text(
+                                    text = "$progressPct%",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            } else {
+                                Text(
+                                    text = "已发 $currentCount 包",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        if (!isContinuous) {
+                            LinearProgressIndicator(
+                                progress = { progressFraction },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.surfaceVariant
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.surfaceVariant
+                            )
+                        }
+
+                        val lastPacket = packets.lastOrNull()
+                        if (lastPacket != null) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val lastGeo = remember(lastPacket.ip) { Ip2RegionSearcher.search(lastPacket.ip) }
+                                Text(
+                                    text = "最新: #${lastPacket.seq} ${lastPacket.ip} (${lastGeo.displayString})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = if (lastPacket.isSuccess) "${lastPacket.timeMs} ms" else "超时",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (lastPacket.isSuccess) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Statistics Summary Card
         summary?.let { sum ->
             item {
+                val targetGeo = remember(sum.targetIp) { Ip2RegionSearcher.search(sum.targetIp) }
                 ElevatedCard(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.elevatedCardColors(
@@ -195,6 +300,25 @@ fun PingScreen(viewModel: MainViewModel) {
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
+                        val geoText = targetGeo.displayString
+                        if (geoText.isNotBlank() && geoText != "无数据" && geoText != "0") {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.LocationOn,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "目标 IP: ${sum.targetIp} | 归属地: $geoText",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -231,7 +355,7 @@ fun PingScreen(viewModel: MainViewModel) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Ping 实时报文日志 (${packets.size} 条)",
+                        text = "Ping 详细记录报文日志 (${packets.size} 条)",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
@@ -239,11 +363,12 @@ fun PingScreen(viewModel: MainViewModel) {
                     IconButton(
                         onClick = {
                             val logText = packets.joinToString("\n") { pkt ->
-                                if (pkt.isSuccess) "Seq #${pkt.seq} | IP: ${pkt.ip} | Bytes: ${pkt.bytes} | TTL: ${pkt.ttl} | RTT: ${pkt.timeMs}ms"
-                                else "Seq #${pkt.seq} | IP: ${pkt.ip} | Timeout/Failed"
+                                val geo = Ip2RegionSearcher.search(pkt.ip)
+                                if (pkt.isSuccess) "Seq #${pkt.seq} | IP: ${pkt.ip} (${geo.displayString}) | Bytes: ${pkt.bytes} | TTL: ${pkt.ttl} | RTT: ${pkt.timeMs}ms"
+                                else "Seq #${pkt.seq} | IP: ${pkt.ip} (${geo.displayString}) | Timeout/Failed"
                             }
                             clipboardManager.setText(AnnotatedString(logText))
-                            Toast.makeText(context, "已复制 Ping 报文日志", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "已复制 Ping 报文日志 (含归属地)", Toast.LENGTH_SHORT).show()
                         },
                         modifier = Modifier.size(28.dp)
                     ) {
@@ -259,6 +384,8 @@ fun PingScreen(viewModel: MainViewModel) {
         }
 
         items(packets) { pkt ->
+            val geo = remember(pkt.ip) { Ip2RegionSearcher.search(pkt.ip) }
+            val geoText = geo.displayString
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -278,6 +405,26 @@ fun PingScreen(viewModel: MainViewModel) {
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
+                        if (geoText.isNotBlank() && geoText != "无数据" && geoText != "0") {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(vertical = 2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.LocationOn,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp),
+                                    tint = MaterialTheme.colorScheme.tertiary
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = "归属地: $geoText",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
                         Text(
                             text = if (pkt.isSuccess) "${pkt.bytes} bytes, TTL=${pkt.ttl}" else "请求超时 / Destination Unreachable",
                             style = MaterialTheme.typography.bodySmall,

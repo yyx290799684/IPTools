@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -30,12 +31,14 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yangyx.iptools.ui.viewmodel.MainViewModel
+import com.yangyx.iptools.data.geo.Ip2RegionSearcher
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -245,8 +248,10 @@ fun DnsScreen(viewModel: MainViewModel) {
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                val sGeo = remember(qRes.serverUsed) { Ip2RegionSearcher.search(qRes.serverUsed) }
                                 Text(
-                                    text = "终端原始命令输出 (${qRes.modeUsed} @${qRes.serverUsed})",
+                                    text = "终端原始命令输出 (${qRes.modeUsed} @${qRes.serverUsed}" +
+                                            (if (sGeo.displayString.isNotBlank() && sGeo.displayString != "无数据" && sGeo.displayString != "0") " - ${sGeo.displayString}" else "") + ")",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary
@@ -287,12 +292,29 @@ fun DnsScreen(viewModel: MainViewModel) {
             }
         }
 
+        if (results.isNotEmpty()) {
+            item {
+                Text(
+                    text = "解析结果详细记录 (${results.size} 条)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
+            }
+        }
+
         items(results) { rec ->
+            val isIp = rec.type == "A" || rec.type == "AAAA"
+            val geo = if (isIp) remember(rec.value) { Ip2RegionSearcher.search(rec.value) } else null
+            val geoText = geo?.displayString ?: ""
+            val serverGeo = remember(rec.serverUsed) { Ip2RegionSearcher.search(rec.serverUsed) }
+
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable {
-                        if (rec.type == "A" || rec.type == "AAAA") {
+                        if (isIp) {
                             viewModel.selectIpForAction(rec.value, "DNS Record")
                         }
                     },
@@ -315,8 +337,29 @@ fun DnsScreen(viewModel: MainViewModel) {
                             style = MaterialTheme.typography.bodyLarge,
                             fontWeight = FontWeight.Bold
                         )
+                        if (isIp && geoText.isNotBlank() && geoText != "无数据" && geoText != "0") {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(vertical = 2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.LocationOn,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp),
+                                    tint = MaterialTheme.colorScheme.tertiary
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = "IP归属地: $geoText",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
                         Text(
-                            text = "TTL: ${rec.ttl}s | Server: ${rec.serverUsed}",
+                            text = "TTL: ${rec.ttl}s | 上游服务器: ${rec.serverUsed}" +
+                                    (if (serverGeo.displayString.isNotBlank() && serverGeo.displayString != "无数据" && serverGeo.displayString != "0") " (${serverGeo.displayString})" else ""),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
