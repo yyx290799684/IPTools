@@ -53,6 +53,14 @@ data class FrpClientConfig(
     val proxies: List<FrpProxyConfig> = emptyList()
 )
 
+data class FrpServerProfile(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val name: String = "",
+    val serverAddr: String = "",
+    val serverPort: Int = 7000,
+    val authToken: String = ""
+)
+
 data class FrpServerConfig(
     val bindPort: Int = 7000,
     val authToken: String = "",
@@ -520,8 +528,83 @@ object FrpEngine {
         return false
     }
 
+    private fun escapeTomlString(value: String): String {
+        return value
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+    }
+
     /**
-     * Generates standard INI config for frpc
+     * Generates standard TOML config for frpc (fatedier/frp v0.52+),
+     * including proper [proxies.plugin] syntax for SOCKS5 server proxies.
+     */
+    fun generateFrpcToml(config: FrpClientConfig): String {
+        val sb = StringBuilder()
+        sb.append("serverAddr = \"").append(escapeTomlString(config.serverAddr.ifBlank { "127.0.0.1" })).append("\"\n")
+        sb.append("serverPort = ").append(if (config.serverPort > 0) config.serverPort else 7000).append("\n")
+        if (config.authToken.isNotBlank()) {
+            sb.append("auth.method = \"token\"\n")
+            sb.append("auth.token = \"").append(escapeTomlString(config.authToken)).append("\"\n")
+        }
+        sb.append("\n")
+
+        val enabledProxies = config.proxies.filter { it.isEnabled }
+        for (proxy in enabledProxies) {
+            val ruleName = proxy.name.ifBlank { "rule_${proxy.id.takeLast(4)}" }
+            sb.append("[[proxies]]\n")
+            sb.append("name = \"").append(escapeTomlString(ruleName)).append("\"\n")
+
+            if (proxy.type == FrpProxyType.SOCKS5) {
+                sb.append("type = \"tcp\"\n")
+                if (proxy.remotePort > 0) {
+                    sb.append("remotePort = ").append(proxy.remotePort).append("\n")
+                }
+                if (proxy.useEncryption) {
+                    sb.append("transport.useEncryption = true\n")
+                }
+                if (proxy.useCompression) {
+                    sb.append("transport.useCompression = true\n")
+                }
+                sb.append("[proxies.plugin]\n")
+                sb.append("type = \"socks5\"\n")
+                if (proxy.socksUser.isNotBlank()) {
+                    sb.append("username = \"").append(escapeTomlString(proxy.socksUser)).append("\"\n")
+                }
+                if (proxy.socksPass.isNotBlank()) {
+                    sb.append("password = \"").append(escapeTomlString(proxy.socksPass)).append("\"\n")
+                }
+                sb.append("\n")
+            } else {
+                sb.append("type = \"").append(proxy.type.name.lowercase()).append("\"\n")
+                sb.append("localIP = \"").append(escapeTomlString(proxy.localIp.ifBlank { "127.0.0.1" })).append("\"\n")
+                sb.append("localPort = ").append(proxy.localPort).append("\n")
+                if ((proxy.type == FrpProxyType.TCP || proxy.type == FrpProxyType.UDP) && proxy.remotePort > 0) {
+                    sb.append("remotePort = ").append(proxy.remotePort).append("\n")
+                }
+                if (proxy.customDomains.isNotBlank() && (proxy.type == FrpProxyType.HTTP || proxy.type == FrpProxyType.HTTPS)) {
+                    val domains = proxy.customDomains
+                        .split(",", ";", " ", "\n")
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
+                    if (domains.isNotEmpty()) {
+                        val arrayStr = domains.joinToString(", ") { "\"${escapeTomlString(it)}\"" }
+                        sb.append("customDomains = [").append(arrayStr).append("]\n")
+                    }
+                }
+                if (proxy.useEncryption) {
+                    sb.append("transport.useEncryption = true\n")
+                }
+                if (proxy.useCompression) {
+                    sb.append("transport.useCompression = true\n")
+                }
+                sb.append("\n")
+            }
+        }
+        return sb.toString()
+    }
+
+    /**
+     * Generates standard INI config for frpc (kept for compatibility)
      */
     fun generateFrpcIni(config: FrpClientConfig): String {
         val sb = StringBuilder()
@@ -537,14 +620,28 @@ object FrpEngine {
         for (proxy in enabledProxies) {
             val ruleName = proxy.name.ifBlank { "rule_${proxy.id.takeLast(4)}" }
             sb.append("[").append(ruleName).append("]\n")
-            sb.append("type = ").append(proxy.type.name.lowercase()).append("\n")
-            sb.append("local_ip = ").append(proxy.localIp.ifBlank { "127.0.0.1" }).append("\n")
-            sb.append("local_port = ").append(proxy.localPort).append("\n")
-            if (proxy.remotePort > 0) {
-                sb.append("remote_port = ").append(proxy.remotePort).append("\n")
-            }
-            if (proxy.customDomains.isNotBlank() && (proxy.type == FrpProxyType.HTTP || proxy.type == FrpProxyType.HTTPS)) {
-                sb.append("custom_domains = ").append(proxy.customDomains).append("\n")
+            if (proxy.type == FrpProxyType.SOCKS5) {
+                sb.append("type = tcp\n")
+                if (proxy.remotePort > 0) {
+                    sb.append("remote_port = ").append(proxy.remotePort).append("\n")
+                }
+                sb.append("plugin = socks5\n")
+                if (proxy.socksUser.isNotBlank()) {
+                    sb.append("plugin_user = ").append(proxy.socksUser).append("\n")
+                }
+                if (proxy.socksPass.isNotBlank()) {
+                    sb.append("plugin_passwd = ").append(proxy.socksPass).append("\n")
+                }
+            } else {
+                sb.append("type = ").append(proxy.type.name.lowercase()).append("\n")
+                sb.append("local_ip = ").append(proxy.localIp.ifBlank { "127.0.0.1" }).append("\n")
+                sb.append("local_port = ").append(proxy.localPort).append("\n")
+                if (proxy.remotePort > 0) {
+                    sb.append("remote_port = ").append(proxy.remotePort).append("\n")
+                }
+                if (proxy.customDomains.isNotBlank() && (proxy.type == FrpProxyType.HTTP || proxy.type == FrpProxyType.HTTPS)) {
+                    sb.append("custom_domains = ").append(proxy.customDomains).append("\n")
+                }
             }
             sb.append("use_encryption = ").append(proxy.useEncryption).append("\n")
             sb.append("use_compression = ").append(proxy.useCompression).append("\n\n")
@@ -684,7 +781,12 @@ object FrpEngine {
     // FRP CLIENT (frpc) USING OFFICIAL NATIVE BINARY
     // =========================================================================
 
-    fun startClient(context: Context, scope: CoroutineScope? = null, config: FrpClientConfig) {
+    fun startClient(
+        context: Context,
+        scope: CoroutineScope? = null,
+        config: FrpClientConfig,
+        onLoginSuccess: ((FrpClientConfig) -> Unit)? = null
+    ) {
         appContext = context.applicationContext
         if (isClientRunning.getAndSet(true)) {
             stopClient()
@@ -705,12 +807,12 @@ object FrpEngine {
         val runScope = engineScope
         clientJob = runScope.launch(Dispatchers.IO) {
             try {
-                val iniContent = generateFrpcIni(config)
-                val iniFile = File(context.filesDir, "frpc.ini")
-                iniFile.writeText(iniContent, Charsets.UTF_8)
+                val configContent = generateFrpcToml(config)
+                val configFile = File(context.filesDir, "frpc.toml")
+                configFile.writeText(configContent, Charsets.UTF_8)
 
-                addClientLog("📄 已生成客户端配置文件 (${iniFile.name}):")
-                iniContent.lines().filter { it.isNotBlank() }.forEach { line ->
+                addClientLog("📄 已生成客户端配置文件 (${configFile.name}):")
+                configContent.lines().filter { it.isNotBlank() }.forEach { line ->
                     addClientLog("   $line")
                 }
 
@@ -733,12 +835,12 @@ object FrpEngine {
                 val pb: ProcessBuilder
                 if (isRooted) {
                     addClientLog("⚡ Root 权限状态: $rootStatus (使用 $suBinary 提权启动)")
-                    addClientLog("⚡ 启动 Root Native frpc 客户端进程 [${runTarget.name}] -c ${iniFile.name} ...")
-                    pb = ProcessBuilder(suBinary, "-c", "${runTarget.absolutePath} -c ${iniFile.absolutePath}")
+                    addClientLog("⚡ 启动 Root Native frpc 客户端进程 [${runTarget.name}] -c ${configFile.name} ...")
+                    pb = ProcessBuilder(suBinary, "-c", "${runTarget.absolutePath} -c ${configFile.absolutePath}")
                 } else {
                     addClientLog("ℹ️ Root 权限状态: $rootStatus")
-                    addClientLog("⚡ 启动官方 frpc 客户端进程 [${runTarget.name}] -c ${iniFile.name} ...")
-                    pb = ProcessBuilder(runTarget.absolutePath, "-c", iniFile.absolutePath)
+                    addClientLog("⚡ 启动官方 frpc 客户端进程 [${runTarget.name}] -c ${configFile.name} ...")
+                    pb = ProcessBuilder(runTarget.absolutePath, "-c", configFile.absolutePath)
                 }
                 pb.redirectErrorStream(true)
                 val proc = pb.start()
@@ -748,6 +850,7 @@ object FrpEngine {
 
                 val reader = BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8))
                 val activeTunnels = mutableListOf<String>()
+                var loginRecorded = false
 
                 var line: String? = null
                 while (isClientRunning.get() && proc.isAlive && reader.readLine().also { line = it } != null) {
@@ -758,6 +861,11 @@ object FrpEngine {
 
                     if (cleanLine.contains("login to server success")) {
                         addClientLog("🎉 官方 FRP 客户端登录服务端成功！")
+                        if (!loginRecorded) {
+                            loginRecorded = true
+                            onLoginSuccess?.invoke(config)
+                            addClientLog("🕘 已自动将该服务器保存到历史服务器")
+                        }
                     }
                     if (cleanLine.contains("start proxy success") || cleanLine.contains("proxy added:")) {
                         val tunnelName = cleanLine.substringAfter("start proxy success").substringAfter("proxy added:").trim()

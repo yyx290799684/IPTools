@@ -10,6 +10,7 @@ object FrpConfigStorage {
     private const val PREF_NAME = "frp_config_preferences"
     private const val KEY_SERVER_CONFIG = "key_frp_server_config"
     private const val KEY_CLIENT_CONFIG = "key_frp_client_config"
+    private const val KEY_SAVED_SERVERS = "key_frp_saved_servers"
 
     private fun getPrefs(context: Context): SharedPreferences {
         return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -73,6 +74,9 @@ object FrpConfigStorage {
                         localIp = pObj.optString("localIp", ""),
                         localPort = pObj.optInt("localPort", 0),
                         remotePort = pObj.optInt("remotePort", 0),
+                        useEncryption = pObj.optBoolean("useEncryption", false),
+                        useCompression = pObj.optBoolean("useCompression", false),
+                        customDomains = pObj.optString("customDomains", ""),
                         socksUser = pObj.optString("socksUser", ""),
                         socksPass = pObj.optString("socksPass", ""),
                         isEnabled = pObj.optBoolean("isEnabled", true)
@@ -102,6 +106,9 @@ object FrpConfigStorage {
                     put("localIp", proxy.localIp)
                     put("localPort", proxy.localPort)
                     put("remotePort", proxy.remotePort)
+                    put("useEncryption", proxy.useEncryption)
+                    put("useCompression", proxy.useCompression)
+                    put("customDomains", proxy.customDomains)
                     put("socksUser", proxy.socksUser)
                     put("socksPass", proxy.socksPass)
                     put("isEnabled", proxy.isEnabled)
@@ -117,6 +124,52 @@ object FrpConfigStorage {
             }
 
             getPrefs(context).edit().putString(KEY_CLIENT_CONFIG, obj.toString()).apply()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    fun loadSavedServers(context: Context): List<FrpServerProfile> {
+        val prefs = getPrefs(context)
+        val jsonStr = prefs.getString(KEY_SAVED_SERVERS, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(jsonStr)
+            val list = mutableListOf<FrpServerProfile>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val addr = obj.optString("serverAddr", "").trim()
+                if (addr.isBlank()) continue
+                val port = obj.optInt("serverPort", 7000)
+                list.add(
+                    FrpServerProfile(
+                        id = obj.optString("id", java.util.UUID.randomUUID().toString()),
+                        name = obj.optString("name", addr),
+                        serverAddr = addr,
+                        serverPort = if (port > 0) port else 7000,
+                        authToken = obj.optString("authToken", "")
+                    )
+                )
+            }
+            list
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveSavedServers(context: Context, servers: List<FrpServerProfile>) {
+        try {
+            val arr = JSONArray()
+            servers.forEach { srv ->
+                val obj = JSONObject().apply {
+                    put("id", srv.id)
+                    put("name", srv.name)
+                    put("serverAddr", srv.serverAddr)
+                    put("serverPort", srv.serverPort)
+                    put("authToken", srv.authToken)
+                }
+                arr.put(obj)
+            }
+            getPrefs(context).edit().putString(KEY_SAVED_SERVERS, arr.toString()).apply()
         } catch (e: Exception) {
             e.printStackTrace()
         }

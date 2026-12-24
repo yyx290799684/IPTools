@@ -15,6 +15,8 @@ import com.yangyx.iptools.data.geo.PublicIpInfo
 import com.yangyx.iptools.data.local.AppDatabase
 import com.yangyx.iptools.data.local.FavoriteIp
 import com.yangyx.iptools.data.local.HistoryRecord
+import com.yangyx.iptools.data.network.LanDiscoveryEngine
+import com.yangyx.iptools.data.network.LanDiscoveryProgress
 import com.yangyx.iptools.data.network.NetworkInfoScanner
 import com.yangyx.iptools.data.network.NetworkOverview
 import com.yangyx.iptools.data.network.NetworkSpeed
@@ -27,6 +29,7 @@ import com.yangyx.iptools.data.tools.FrpConfigStorage
 import com.yangyx.iptools.data.tools.FrpEngine
 import com.yangyx.iptools.data.tools.FrpProxyConfig
 import com.yangyx.iptools.data.tools.FrpServerConfig
+import com.yangyx.iptools.data.tools.FrpServerProfile
 import com.yangyx.iptools.data.tools.FrpStatus
 import com.yangyx.iptools.data.tools.FscanEngine
 import com.yangyx.iptools.data.tools.FscanHostResult
@@ -181,9 +184,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val selectedSpeedRange = MutableStateFlow(SpeedTimeRange.MIN_1)
 
-    // Subnet Devices scan in Home
-    private val _lanScanProgress = MutableStateFlow<FscanProgress?>(null)
-    val lanScanProgress: StateFlow<FscanProgress?> = _lanScanProgress.asStateFlow()
+    // Subnet Devices discovery in Home (no port scanning)
+    private val _lanScanProgress = MutableStateFlow<LanDiscoveryProgress?>(null)
+    val lanScanProgress: StateFlow<LanDiscoveryProgress?> = _lanScanProgress.asStateFlow()
     private val _isLanScanning = MutableStateFlow(false)
     val isLanScanning: StateFlow<Boolean> = _isLanScanning.asStateFlow()
 
@@ -300,8 +303,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             _isLanScanning.value = true
-            _activeTaskName.value = "局域网设备扫描"
-            FscanEngine.executeFscan(context = getApplication(), targetInput = subnetCidr, portRangeInput = "80, 443, 445, 22", timeoutMs = 400).collect { progress ->
+            _activeTaskName.value = "局域网设备发现"
+            LanDiscoveryEngine.discoverLanDevices(
+                context = getApplication(),
+                subnetCidr = subnetCidr,
+                localIp = rawIp,
+                gatewayIp = overview.lanGateway
+            ).collect { progress ->
                 _lanScanProgress.value = progress
             }
             _isLanScanning.value = false
@@ -441,14 +449,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _isPortScanRunning.value = true
         _activeTaskName.value = "端口扫描: ${portScanTarget.value}"
 
+        val hosts = PortScanEngine.parseTargetHosts(portScanTarget.value)
         val ports = PortScanEngine.parsePortRange(portScanPortsText.value)
         val concurrency = portScanConcurrencyText.value.toIntOrNull()?.coerceIn(10, 500) ?: 100
         val timeoutMs = portScanTimeoutText.value.toIntOrNull()?.coerceIn(50, 5000) ?: 400
+        val totalProbes = hosts.size * ports.size
 
         IpToolsBackgroundService.startOrUpdateTask(
             context = getApplication(),
             taskKey = IpToolsBackgroundService.KEY_PORT_SCAN,
-            taskDescription = "端口扫描: ${portScanTarget.value} (${ports.size}个端口)"
+            taskDescription = "端口扫描: ${portScanTarget.value} (${hosts.size}主机/${ports.size}端口)"
         )
 
         portScanJob = viewModelScope.launch {
@@ -467,7 +477,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 val openCount = _portScanProgress.value?.openPorts?.size ?: 0
-                recordHistory("PortScan", portScanTarget.value, "Found $openCount open ports out of ${ports.size}")
+                recordHistory("PortScan", portScanTarget.value, "Found $openCount open ports across ${hosts.size} host(s) ($totalProbes probes)")
             } finally {
                 _isPortScanRunning.value = false
                 _activeTaskName.value = null
@@ -888,7 +898,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         when (screen) {
             AppScreen.PING -> pingHost.value = cleanHost
             AppScreen.TRACE -> traceHost.value = cleanHost
-            AppScreen.PORT_SCAN -> portScanTarget.value = cleanHost
+            AppScreen.PORT_SCAN -> portScanTarget.value = ip // PortScan now supports CIDR targets (e.g. 10.0.2.16/23)
             AppScreen.FSCAN -> fscanTargetText.value = ip // Fscan supports CIDR targets (e.g. 10.0.2.16/23)
             AppScreen.IPERF -> iperfServer.value = cleanHost
             AppScreen.DNS -> dnsDomain.value = cleanHost
@@ -908,6 +918,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val frpServerConfig: MutableStateFlow<FrpServerConfig> = MutableStateFlow(FrpConfigStorage.loadServerConfig(application))
     val frpClientConfig: MutableStateFlow<FrpClientConfig> = MutableStateFlow(FrpConfigStorage.loadClientConfig(application))
+    val frpSavedServers: MutableStateFlow<List<FrpServerProfile>> = MutableStateFlow(FrpConfigStorage.loadSavedServers(application))
 
     fun updateFrpServerConfig(config: FrpServerConfig) {
         frpServerConfig.value = config
@@ -936,7 +947,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun startFrpClient() {
         _activeTaskName.value = "FRP 客户端 (frpc)"
         FrpConfigStorage.saveClientConfig(getApplication(), frpClientConfig.value)
-        FrpEngine.startClient(getApplication(), viewModelScope, frpClientConfig.value)
+        FrpEngine.startClient(
+            context = getApplication(),
+            scope = viewModelScope,
+            config = frpClientConfig.value,
+            onLoginSuccess = { connectedConfig ->
+                recordConnectedFrpServer(connectedConfig)
+            }
+        )
         recordHistory("FRP_CLIENT", frpClientConfig.value.serverAddr, "FRP 客户端运行中 (${frpClientConfig.value.proxies.size}条规则)")
     }
 
@@ -955,6 +973,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateFrpProxyRule(rule: FrpProxyConfig) {
+        frpClientConfig.update { cfg ->
+            val updated = cfg.copy(proxies = cfg.proxies.map {
+                if (it.id == rule.id) rule else it
+            })
+            FrpConfigStorage.saveClientConfig(getApplication(), updated)
+            updated
+        }
+    }
+
     fun removeFrpProxyRule(id: String) {
         frpClientConfig.update { cfg ->
             val updated = cfg.copy(proxies = cfg.proxies.filter { it.id != id })
@@ -968,6 +996,70 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val updated = cfg.copy(proxies = cfg.proxies.map {
                 if (it.id == id) it.copy(isEnabled = !it.isEnabled) else it
             })
+            FrpConfigStorage.saveClientConfig(getApplication(), updated)
+            updated
+        }
+    }
+
+    private fun recordConnectedFrpServer(config: FrpClientConfig) {
+        val addr = config.serverAddr.trim()
+        if (addr.isBlank()) return
+        val port = if (config.serverPort > 0) config.serverPort else 7000
+        frpSavedServers.update { list ->
+            val existing = list.find {
+                it.serverAddr.equals(addr, ignoreCase = true) && it.serverPort == port
+            }
+            val updatedEntry = if (existing != null) {
+                existing.copy(
+                    serverAddr = addr,
+                    serverPort = port,
+                    authToken = config.authToken
+                )
+            } else {
+                FrpServerProfile(
+                    name = addr,
+                    serverAddr = addr,
+                    serverPort = port,
+                    authToken = config.authToken
+                )
+            }
+            val remaining = list.filterNot {
+                it.serverAddr.equals(addr, ignoreCase = true) && it.serverPort == port
+            }
+            val updated = (listOf(updatedEntry) + remaining).take(30)
+            FrpConfigStorage.saveSavedServers(getApplication(), updated)
+            updated
+        }
+    }
+
+    fun saveOrUpdateFrpServerProfile(profile: FrpServerProfile) {
+        frpSavedServers.update { list ->
+            val existingIdx = list.indexOfFirst { it.id == profile.id }
+            val updated = if (existingIdx >= 0) {
+                list.toMutableList().apply { set(existingIdx, profile) }
+            } else {
+                (listOf(profile) + list).take(30)
+            }
+            FrpConfigStorage.saveSavedServers(getApplication(), updated)
+            updated
+        }
+    }
+
+    fun deleteFrpServerProfile(id: String) {
+        frpSavedServers.update { list ->
+            val updated = list.filter { it.id != id }
+            FrpConfigStorage.saveSavedServers(getApplication(), updated)
+            updated
+        }
+    }
+
+    fun applyFrpServerProfile(profile: FrpServerProfile) {
+        frpClientConfig.update { cfg ->
+            val updated = cfg.copy(
+                serverAddr = profile.serverAddr,
+                serverPort = profile.serverPort,
+                authToken = profile.authToken
+            )
             FrpConfigStorage.saveClientConfig(getApplication(), updated)
             updated
         }

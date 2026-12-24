@@ -9,6 +9,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.InetAddress
@@ -593,7 +595,8 @@ object FscanEngine {
         timeoutSec: Int = 1,
         timeoutMs: Int = 500,
         concurrency: Int = 50,
-        execMode: ProcessExecMode = ProcessExecMode.AUTO
+        execMode: ProcessExecMode = ProcessExecMode.AUTO,
+        gatewayIp: String = ""
     ): Flow<FscanProgress> = flow {
         val ipList = parseIpRangeOrCidr(targetInput)
         if (ipList.isEmpty()) return@flow
@@ -666,6 +669,7 @@ object FscanEngine {
                     timeoutMs = timeoutMs,
                     concurrency = concurrency,
                     execMode = execMode,
+                    gatewayIp = gatewayIp,
                     logs = logs,
                     emitProgress = { progress -> emit(progress) }
                 )
@@ -910,17 +914,27 @@ object FscanEngine {
                 }
             }
 
-            var hostName = ""
-            try {
-                hostName = HostNameResolver.resolveHostName(ip, 300)
-            } catch (_: Exception) {}
-
-            val osHint = when {
-                openPorts.contains(445) || openPorts.contains(3389) || openPorts.contains(139) -> "Windows OS"
-                openPorts.contains(22) -> "Linux / Unix OS"
-                openPorts.contains(80) || openPorts.contains(443) || openPorts.contains(8080) -> "Web Server / Router"
-                else -> "Network Device"
+            val deviceInfo = try {
+                HostNameResolver.resolveDeviceInfo(
+                    ip = ip,
+                    openPorts = openPorts,
+                    banners = banners,
+                    timeoutMs = 450,
+                    isGateway = gatewayIp.isNotBlank() && ip == gatewayIp
+                )
+            } catch (_: Exception) {
+                com.yangyx.iptools.data.network.DeviceInfo(
+                    hostname = "",
+                    osHint = when {
+                        openPorts.contains(445) || openPorts.contains(3389) || openPorts.contains(139) -> "Windows 主机"
+                        openPorts.contains(22) -> "Linux / 服务器"
+                        openPorts.contains(80) || openPorts.contains(443) || openPorts.contains(8080) -> "Web 服务 / 网络设备"
+                        else -> "未知类型设备"
+                    }
+                )
             }
+            val hostName = deviceInfo.hostname
+            val osHint = deviceInfo.osHint
 
             hostResults.add(
                 FscanHostResult(
@@ -973,6 +987,7 @@ object FscanEngine {
         timeoutMs: Int,
         concurrency: Int,
         execMode: ProcessExecMode = ProcessExecMode.AUTO,
+        gatewayIp: String = "",
         logs: MutableList<String>,
         emitProgress: suspend (FscanProgress) -> Unit
     ): Boolean {
@@ -1100,6 +1115,20 @@ object FscanEngine {
                 appendLog(logs, "💡 [操作建议] 请在 Fscan 界面选项中勾选【禁用 Ping 探测 (-np)】后再次尝试扫描！")
             }
 
+            if (aliveMap.isNotEmpty()) {
+                currentScanningTarget = "正在识别设备名称与系统类型..."
+                emitProgress(
+                    FscanProgress(
+                        scannedIpsCount = aliveMap.size,
+                        totalIps = aliveMap.size.coerceAtLeast(1),
+                        aliveHosts = aliveMap.values.toList(),
+                        currentScanningIp = currentScanningTarget,
+                        logs = getLogsSnapshot(logs)
+                    )
+                )
+                enrichHostsDeviceInfo(aliveMap, gatewayIp, timeoutMs = 450)
+            }
+
             emitProgress(
                 FscanProgress(
                     scannedIpsCount = aliveMap.size,
@@ -1202,7 +1231,7 @@ object FscanEngine {
         val existingHost = aliveMap[ip] ?: FscanHostResult(
             ip = ip,
             isAlive = true,
-            osHint = if (ip.contains(":")) "IPv6 设备/网络主机" else "网络设备/Linux/Windows"
+            osHint = if (ip.contains(":")) "IPv6 网络设备" else "正在识别..."
         )
 
         // Check if line indicates plain host alive
@@ -1292,6 +1321,44 @@ object FscanEngine {
         } else {
             // Any other line with a valid IP from [+] or [*] means host is alive
             aliveMap[ip] = existingHost.copy(isAlive = true)
+        }
+    }
+
+    private suspend fun enrichHostsDeviceInfo(
+        aliveMap: MutableMap<String, FscanHostResult>,
+        gatewayIp: String,
+        timeoutMs: Int = 450
+    ) = coroutineScope {
+        val snapshot = aliveMap.values.toList()
+        val semaphore = Semaphore(8)
+        val enriched = snapshot.map { host ->
+            async(Dispatchers.IO) {
+                semaphore.withPermit {
+                    val bannersMap = host.portItems.associate { it.port to it.titleOrBanner }
+                    val info = try {
+                        HostNameResolver.resolveDeviceInfo(
+                            ip = host.ip,
+                            openPorts = host.openPorts,
+                            banners = bannersMap,
+                            timeoutMs = timeoutMs,
+                            isGateway = gatewayIp.isNotBlank() && host.ip == gatewayIp
+                        )
+                    } catch (_: Exception) {
+                        com.yangyx.iptools.data.network.DeviceInfo(
+                            hostname = host.hostname,
+                            osHint = "未知类型设备"
+                        )
+                    }
+                    host.copy(
+                        hostname = info.hostname.ifBlank { host.hostname },
+                        osHint = info.osHint
+                    )
+                }
+            }
+        }.awaitAll()
+
+        for (updated in enriched) {
+            aliveMap[updated.ip] = updated
         }
     }
 }

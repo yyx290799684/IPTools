@@ -10,46 +10,54 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CellTower
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.DevicesOther
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.LaptopMac
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.SignalCellularAlt
+import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
-import com.yangyx.iptools.ui.viewmodel.SpeedSample
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -63,13 +71,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yangyx.iptools.ui.viewmodel.MainViewModel
+import com.yangyx.iptools.ui.viewmodel.SpeedSample
+import com.yangyx.iptools.ui.viewmodel.SpeedTimeRange
+import kotlin.math.ceil
+import kotlin.math.log10
+import kotlin.math.pow
 
 @Composable
 fun HomeScreen(viewModel: MainViewModel) {
@@ -138,69 +162,126 @@ fun HomeScreen(viewModel: MainViewModel) {
             }
         }
 
-        // Real-time Traffic Speed Widget with Line Chart
+        // Real-time Traffic Speed Widget with Polished Line Chart
         item {
             val samples by viewModel.speedSamples.collectAsStateWithLifecycle()
             val timeRange by viewModel.selectedSpeedRange.collectAsStateWithLifecycle()
+            val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
 
-            ElevatedCard(
-                colors = CardDefaults.elevatedCardColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+            val downloadColor = if (isDark) Color(0xFF34D399) else Color(0xFF059669)
+            val uploadColor = if (isDark) Color(0xFFC084FC) else Color(0xFF7C3AED)
+
+            val latestTs = samples.lastOrNull()?.timestampMs ?: System.currentTimeMillis()
+            val cutoff = latestTs - (timeRange.seconds * 1000L)
+            val visibleSamples = remember(samples, timeRange) {
+                samples.filter { it.timestampMs >= cutoff }
+            }
+            val peakDl = remember(visibleSamples) { visibleSamples.maxOfOrNull { it.downloadBytesPerSec } ?: 0L }
+            val peakUl = remember(visibleSamples) { visibleSamples.maxOfOrNull { it.uploadBytesPerSec } ?: 0L }
+
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = if (isDark) {
+                    MaterialTheme.colorScheme.surface
+                } else {
+                    MaterialTheme.colorScheme.surface
+                },
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.22f else 0.14f)
                 ),
+                tonalElevation = 3.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    // Header Row: Icon, Title & Time Range Filter
+                Column(
+                    modifier = Modifier
+                        .background(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isDark) 0.28f else 0.35f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                        .padding(16.dp)
+                ) {
+                    // Header Row: Icon Badge, Title & Time Range Filter
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Speed,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "实时网速与流量",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            ) {
+                                Box(modifier = Modifier.padding(7.dp)) {
+                                    Icon(
+                                        imageVector = Icons.Default.Speed,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "实时网速与流量",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "实时监控上下行吞吐速率",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
 
                         // Dropdown Range Selector
                         var dropdownExpanded by remember { mutableStateOf(false) }
                         Box {
-                            OutlinedButton(
-                                onClick = { dropdownExpanded = true },
-                                modifier = Modifier.height(34.dp),
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+                                ),
+                                modifier = Modifier.clickable { dropdownExpanded = true }
                             ) {
-                                Text(
-                                    text = timeRange.label,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Icon(
-                                    imageVector = Icons.Default.ArrowDropDown,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Row(
+                                    modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = timeRange.label,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowDropDown,
+                                        contentDescription = "选择时间范围",
+                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                             DropdownMenu(
                                 expanded = dropdownExpanded,
                                 onDismissRequest = { dropdownExpanded = false }
                             ) {
-                                com.yangyx.iptools.ui.viewmodel.SpeedTimeRange.values().forEach { range ->
+                                SpeedTimeRange.values().forEach { range ->
                                     DropdownMenuItem(
                                         text = {
                                             Text(
                                                 text = range.label,
-                                                fontWeight = if (timeRange == range) FontWeight.Bold else FontWeight.Normal
+                                                fontWeight = if (timeRange == range) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (timeRange == range) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                                             )
                                         },
                                         onClick = {
@@ -213,33 +294,42 @@ fun HomeScreen(viewModel: MainViewModel) {
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
+                    // Two Color-Coded Metric Pills
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceAround
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        SpeedGauge(
+                        SpeedMetricCard(
+                            modifier = Modifier.weight(1f),
                             icon = Icons.Default.Download,
                             label = "实时下载",
-                            value = formatBytesRate(speed.downloadSpeedBytesPerSec)
+                            value = formatBytesRate(speed.downloadSpeedBytesPerSec),
+                            peakText = "峰值 ${formatBytesRate(peakDl)}",
+                            accentColor = downloadColor
                         )
-                        SpeedGauge(
+                        SpeedMetricCard(
+                            modifier = Modifier.weight(1f),
                             icon = Icons.Default.Upload,
                             label = "实时上传",
-                            value = formatBytesRate(speed.uploadSpeedBytesPerSec)
+                            value = formatBytesRate(speed.uploadSpeedBytesPerSec),
+                            peakText = "峰值 ${formatBytesRate(peakUl)}",
+                            accentColor = uploadColor
                         )
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Line Chart Component
+                    // Smooth Gradient Line Chart Component
                     SpeedTrafficChart(
-                        samples = samples,
+                        samples = visibleSamples,
                         timeRangeSec = timeRange.seconds,
+                        downloadColor = downloadColor,
+                        uploadColor = uploadColor,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(130.dp)
+                            .height(176.dp)
                     )
                 }
             }
@@ -506,16 +596,20 @@ fun HomeScreen(viewModel: MainViewModel) {
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "正在扫描: ${prog.currentScanningIp}",
-                                style = MaterialTheme.typography.bodySmall
+                                text = prog.phaseLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "${prog.scannedIpsCount}/${prog.totalIps} (已发现 ${prog.aliveHosts.size})",
+                                text = "${prog.scannedIpsCount}/${prog.totalIps} (${prog.aliveHosts.size}台)",
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
                         LinearProgressIndicator(
                             progress = { if (prog.totalIps > 0) prog.scannedIpsCount.toFloat() / prog.totalIps else 0f },
                             modifier = Modifier.fillMaxWidth()
@@ -524,7 +618,55 @@ fun HomeScreen(viewModel: MainViewModel) {
                 }
             }
 
-            items(prog.aliveHosts) { device ->
+            items(prog.aliveHosts, key = { it.ip }) { device ->
+                val hintLower = device.osHint.lowercase()
+                val deviceIcon = when {
+                    device.isLocalDevice -> Icons.Default.Smartphone
+                    hintLower.contains("路由器") || hintLower.contains("网关") || hintLower.contains("网络设备") -> Icons.Default.Router
+                    hintLower.contains("nas") || hintLower.contains("存储") -> Icons.Default.Storage
+                    hintLower.contains("打印机") -> Icons.Default.Print
+                    hintLower.contains("监控") || hintLower.contains("摄像头") -> Icons.Default.Videocam
+                    hintLower.contains("电视") || hintLower.contains("媒体") -> Icons.Default.Tv
+                    hintLower.contains("游戏") || hintLower.contains("xbox") -> Icons.Default.SportsEsports
+                    hintLower.contains("apple") || hintLower.contains("mac") -> Icons.Default.LaptopMac
+                    hintLower.contains("ios") || hintLower.contains("android") || hintLower.contains("移动") -> Icons.Default.Smartphone
+                    hintLower.contains("windows") || hintLower.contains("pc") -> Icons.Default.Computer
+                    hintLower.contains("linux") || hintLower.contains("服务器") -> Icons.Default.Memory
+                    else -> Icons.Default.DevicesOther
+                }
+                val badgeColor = when {
+                    device.isLocalDevice -> MaterialTheme.colorScheme.primary
+                    hintLower.contains("windows") || hintLower.contains("pc") -> Color(0xFF0078D4)
+                    hintLower.contains("linux") || hintLower.contains("服务器") -> Color(0xFFE65100)
+                    hintLower.contains("路由器") || hintLower.contains("网关") || hintLower.contains("网络设备") -> Color(0xFF00897B)
+                    hintLower.contains("apple") || hintLower.contains("mac") || hintLower.contains("ios") -> Color(0xFF5E35B1)
+                    hintLower.contains("nas") || hintLower.contains("存储") -> Color(0xFF1E88E5)
+                    hintLower.contains("android") || hintLower.contains("移动") -> Color(0xFF2E7D32)
+                    hintLower.contains("打印机") -> Color(0xFF6D4C41)
+                    hintLower.contains("监控") || hintLower.contains("摄像头") -> Color(0xFFC62828)
+                    hintLower.contains("电视") || hintLower.contains("媒体") -> Color(0xFF7B1FA2)
+                    hintLower.contains("iot") || hintLower.contains("智能家居") -> Color(0xFF00838F)
+                    else -> MaterialTheme.colorScheme.secondary
+                }
+                val displayName = when {
+                    device.hostname.isNotBlank() -> device.hostname
+                    device.vendor.isNotBlank() -> "${device.vendor} 设备"
+                    else -> ""
+                }
+                val metaParts = buildList {
+                    if (device.vendor.isNotBlank() && device.hostname.isNotBlank() &&
+                        !device.hostname.contains(device.vendor, ignoreCase = true)
+                    ) {
+                        add(device.vendor)
+                    }
+                    if (device.mac.isNotBlank()) {
+                        add(if (device.isRandomizedMac) "${device.mac} (随机)" else device.mac)
+                    }
+                    if (device.latencyMs > 0) {
+                        add("${device.latencyMs}ms")
+                    }
+                }
+
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -535,30 +677,104 @@ fun HomeScreen(viewModel: MainViewModel) {
                         modifier = Modifier.padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Computer,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = badgeColor.copy(alpha = 0.12f)
+                        ) {
+                            Box(modifier = Modifier.padding(8.dp)) {
+                                Icon(
+                                    imageVector = deviceIcon,
+                                    contentDescription = device.osHint,
+                                    tint = badgeColor,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = device.ip,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (device.isLocalDevice) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer
+                                    ) {
+                                        Text(
+                                            text = "本机",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                } else if (device.isGateway) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.tertiaryContainer
+                                    ) {
+                                        Text(
+                                            text = "网关",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                                if (device.sourceTag.isNotBlank() && !device.isLocalDevice) {
+                                    Text(
+                                        text = device.sourceTag,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = device.ip,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Hostname: ${if (device.hostname.isNotBlank()) device.hostname else "未知设备"}",
+                                text = if (displayName.isNotBlank()) displayName else "未广播设备名",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (displayName.isNotBlank()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = badgeColor.copy(alpha = 0.12f)
+                                ) {
+                                    Text(
+                                        text = device.osHint,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = badgeColor,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                                if (metaParts.isNotEmpty()) {
+                                    Text(
+                                        text = metaParts.joinToString(" · "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
-                        Text(
-                            text = device.osHint,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.secondary
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = "查看操作",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Icon(imageVector = Icons.Default.ChevronRight, contentDescription = null)
                     }
                 }
             }
@@ -567,24 +783,62 @@ fun HomeScreen(viewModel: MainViewModel) {
 }
 
 @Composable
-private fun SpeedGauge(
+private fun SpeedMetricCard(
+    modifier: Modifier = Modifier,
     icon: ImageVector,
     label: String,
-    value: String
+    value: String,
+    peakText: String,
+    accentColor: Color
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
-            modifier = Modifier.padding(end = 8.dp)
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = accentColor.copy(alpha = 0.09f),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.22f)),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(modifier = Modifier.padding(8.dp)) {
-                Icon(imageVector = icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Surface(
+                shape = CircleShape,
+                color = accentColor.copy(alpha = 0.16f)
+            ) {
+                Box(modifier = Modifier.padding(7.dp)) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = accentColor,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
-        }
-        Column {
-            Text(text = label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(text = value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+                Text(
+                    text = value,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = accentColor,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = peakText,
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -653,88 +907,330 @@ private fun formatBytesRate(bytesPerSec: Long): String {
     }
 }
 
+private fun formatBytesRateCompact(bytesPerSec: Float): String {
+    return when {
+        bytesPerSec <= 0f -> "0"
+        bytesPerSec >= 1024f * 1024f -> {
+            val mb = bytesPerSec / (1024f * 1024f)
+            if (mb >= 10f) String.format("%.0f MB/s", mb) else String.format("%.1f MB/s", mb)
+        }
+        bytesPerSec >= 1024f -> {
+            val kb = bytesPerSec / 1024f
+            if (kb >= 100f) String.format("%.0f KB/s", kb) else String.format("%.0f KB/s", kb)
+        }
+        else -> String.format("%.0f B/s", bytesPerSec)
+    }
+}
+
+/**
+ * Computes a clean, human-readable upper Y-axis bound (e.g. 10KB/s, 50KB/s, 200KB/s, 1MB/s, 5MB/s).
+ */
+private fun niceCeilingBytes(rawMax: Long): Float {
+    if (rawMax <= 1024L * 10L) return (1024L * 10L).toFloat()
+    val exp = 10.0.pow(kotlin.math.floor(log10(rawMax.toDouble())))
+    val fraction = rawMax / exp
+    val niceFraction = when {
+        fraction <= 1.0 -> 1.0
+        fraction <= 2.0 -> 2.0
+        fraction <= 2.5 -> 2.5
+        fraction <= 5.0 -> 5.0
+        else -> 10.0
+    }
+    val rawNice = niceFraction * exp
+    return ceil(rawNice / 1024.0).toFloat() * 1024f
+}
+
+private fun buildSmoothSeriesPath(points: List<Offset>): Path {
+    val path = Path()
+    if (points.isEmpty()) return path
+    path.moveTo(points.first().x, points.first().y)
+    if (points.size == 1) return path
+    for (i in 0 until points.size - 1) {
+        val p0 = points[i]
+        val p1 = points[i + 1]
+        val controlX = (p0.x + p1.x) / 2f
+        path.cubicTo(
+            controlX, p0.y,
+            controlX, p1.y,
+            p1.x, p1.y
+        )
+    }
+    return path
+}
+
 @Composable
 fun SpeedTrafficChart(
     samples: List<SpeedSample>,
     timeRangeSec: Int,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    downloadColor: Color = Color(0xFF34D399),
+    uploadColor: Color = Color(0xFFC084FC)
 ) {
-    val downloadColor = MaterialTheme.colorScheme.primary
-    val uploadColor = MaterialTheme.colorScheme.tertiary
-    val gridColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val gridColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (isDark) 0.10f else 0.08f)
+    val baselineColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (isDark) 0.18f else 0.14f)
+    val labelColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+    val dotCenterColor = MaterialTheme.colorScheme.surface
 
-    val now = System.currentTimeMillis()
-    val cutoff = now - (timeRangeSec * 1000L)
-    val filtered = remember(samples, timeRangeSec) {
-        samples.filter { it.timestampMs >= cutoff }
+    val maxDl = samples.maxOfOrNull { it.downloadBytesPerSec } ?: 0L
+    val maxUl = samples.maxOfOrNull { it.uploadBytesPerSec } ?: 0L
+    val maxRate = remember(maxDl, maxUl) { niceCeilingBytes(maxOf(maxDl, maxUl)) }
+
+    val startLabel = remember(timeRangeSec) {
+        if (timeRangeSec >= 60) "-${timeRangeSec / 60}m" else "-${timeRangeSec}s"
+    }
+    val midLabel = remember(timeRangeSec) {
+        val half = timeRangeSec / 2
+        if (half >= 60) {
+            val mins = half / 60
+            val secs = half % 60
+            if (secs == 0) "-${mins}m" else "-${mins}m${secs}s"
+        } else {
+            "-${half}s"
+        }
     }
 
-    val maxDl = filtered.maxOfOrNull { it.downloadBytesPerSec }?.coerceAtLeast(1024L) ?: 1024L
-    val maxUl = filtered.maxOfOrNull { it.uploadBytesPerSec }?.coerceAtLeast(1024L) ?: 1024L
-    val maxRate = maxOf(maxDl, maxUl).toFloat()
-
     Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
+        shape = RoundedCornerShape(14.dp),
+        color = if (isDark) {
+            Color(0xFF14131A).copy(alpha = 0.85f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.16f else 0.12f)
+        ),
         modifier = modifier
     ) {
-        Box(modifier = Modifier.padding(8.dp)) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val width = size.width
-                val height = size.height
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            // Top bar: Compact pill legend & scale indicator
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(downloadColor)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "下载",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(uploadColor)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "上传",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
 
-                // Draw Horizontal Grid Lines
-                for (i in 1..3) {
-                    val y = height * (i / 4f)
-                    drawLine(
-                        color = gridColor,
-                        start = androidx.compose.ui.geometry.Offset(0f, y),
-                        end = androidx.compose.ui.geometry.Offset(width, y),
-                        strokeWidth = 1f
+                Text(
+                    text = "量程 ${formatBytesRateCompact(maxRate)}",
+                    fontSize = 10.sp,
+                    color = labelColor,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Main chart area: Y-axis labels + smooth dual-series Canvas
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                // Y-axis ticks
+                Column(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .widthIn(min = 42.dp)
+                        .padding(end = 8.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.End
+                ) {
+                    Text(
+                        text = formatBytesRateCompact(maxRate),
+                        fontSize = 9.sp,
+                        color = labelColor,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Text(
+                        text = formatBytesRateCompact(maxRate * 0.5f),
+                        fontSize = 9.sp,
+                        color = labelColor,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Text(
+                        text = "0",
+                        fontSize = 9.sp,
+                        color = labelColor,
+                        fontFamily = FontFamily.Monospace
                     )
                 }
 
-                if (filtered.size >= 2) {
-                    val startTime = cutoff
-                    val timeSpan = (now - startTime).coerceAtLeast(1000L).toFloat()
-
-                    // Draw Download Path
-                    val dlPath = Path()
-                    filtered.forEachIndexed { index, s ->
-                        val x = ((s.timestampMs - startTime) / timeSpan) * width
-                        val y = height - ((s.downloadBytesPerSec / maxRate) * height)
-                        if (index == 0) dlPath.moveTo(x, y) else dlPath.lineTo(x, y)
+                // Plot canvas
+                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    if (samples.size < 2) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "正在采集实时网速曲线...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = labelColor
+                            )
+                        }
                     }
-                    drawPath(path = dlPath, color = downloadColor, style = Stroke(width = 3f))
 
-                    // Draw Upload Path
-                    val ulPath = Path()
-                    filtered.forEachIndexed { index, s ->
-                        val x = ((s.timestampMs - startTime) / timeSpan) * width
-                        val y = height - ((s.uploadBytesPerSec / maxRate) * height)
-                        if (index == 0) ulPath.moveTo(x, y) else ulPath.lineTo(x, y)
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val width = size.width
+                        val height = size.height
+                        val topPad = 4.dp.toPx()
+                        val bottomPad = 3.dp.toPx()
+                        val plotHeight = (height - topPad - bottomPad).coerceAtLeast(1f)
+
+                        val dashEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
+
+                        // Dashed horizontal gridlines (100%, 50%)
+                        listOf(0f, 0.5f).forEach { ratio ->
+                            val y = topPad + plotHeight * ratio
+                            drawLine(
+                                color = gridColor,
+                                start = Offset(0f, y),
+                                end = Offset(width, y),
+                                strokeWidth = 1.dp.toPx(),
+                                pathEffect = dashEffect
+                            )
+                        }
+
+                        // Subtle solid baseline (0%)
+                        val baseY = topPad + plotHeight
+                        drawLine(
+                            color = baselineColor,
+                            start = Offset(0f, baseY),
+                            end = Offset(width, baseY),
+                            strokeWidth = 1.dp.toPx()
+                        )
+
+                        if (samples.size >= 2) {
+                            val endTime = samples.last().timestampMs
+                            val startTime = endTime - (timeRangeSec * 1000L)
+                            val timeSpan = (endTime - startTime).coerceAtLeast(1000L).toFloat()
+
+                            fun toPoints(selector: (SpeedSample) -> Long): List<Offset> {
+                                return samples.map { s ->
+                                    val xRatio = ((s.timestampMs - startTime) / timeSpan).coerceIn(0f, 1f)
+                                    val yRatio = (selector(s).toFloat() / maxRate).coerceIn(0f, 1f)
+                                    Offset(
+                                        x = xRatio * width,
+                                        y = baseY - (yRatio * plotHeight)
+                                    )
+                                }
+                            }
+
+                            val dlPoints = toPoints { it.downloadBytesPerSec }
+                            val ulPoints = toPoints { it.uploadBytesPerSec }
+
+                            fun drawSeries(points: List<Offset>, color: Color, fillTopAlpha: Float) {
+                                val linePath = buildSmoothSeriesPath(points)
+
+                                // Gradient area fill beneath curve
+                                val fillPath = Path().apply {
+                                    addPath(linePath)
+                                    lineTo(points.last().x, baseY)
+                                    lineTo(points.first().x, baseY)
+                                    close()
+                                }
+                                drawPath(
+                                    path = fillPath,
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(
+                                            color.copy(alpha = fillTopAlpha),
+                                            color.copy(alpha = 0.02f)
+                                        ),
+                                        startY = topPad,
+                                        endY = baseY
+                                    )
+                                )
+
+                                // Smooth curve stroke
+                                drawPath(
+                                    path = linePath,
+                                    color = color,
+                                    style = Stroke(
+                                        width = 2.2.dp.toPx(),
+                                        cap = StrokeCap.Round,
+                                        join = StrokeJoin.Round
+                                    )
+                                )
+
+                                // Glowing live endpoint dot
+                                val tip = points.last()
+                                drawCircle(
+                                    color = color.copy(alpha = 0.25f),
+                                    radius = 6.dp.toPx(),
+                                    center = tip
+                                )
+                                drawCircle(
+                                    color = color,
+                                    radius = 3.5.dp.toPx(),
+                                    center = tip
+                                )
+                                drawCircle(
+                                    color = dotCenterColor,
+                                    radius = 1.6.dp.toPx(),
+                                    center = tip
+                                )
+                            }
+
+                            // Draw Upload first, Download on top so both stay crisp and readable
+                            drawSeries(ulPoints, uploadColor, if (isDark) 0.28f else 0.18f)
+                            drawSeries(dlPoints, downloadColor, if (isDark) 0.34f else 0.22f)
+                        }
                     }
-                    drawPath(path = ulPath, color = uploadColor, style = Stroke(width = 3f))
                 }
             }
 
-            // Legend Overlay
+            Spacer(modifier = Modifier.height(4.dp))
+
+            // X-axis time markers aligned with chart area
             Row(
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .fillMaxWidth()
+                    .padding(start = 50.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(shape = MaterialTheme.shapes.extraSmall, color = downloadColor, modifier = Modifier.width(10.dp).height(10.dp)) {}
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(text = "下载", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurface)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(shape = MaterialTheme.shapes.extraSmall, color = uploadColor, modifier = Modifier.width(10.dp).height(10.dp)) {}
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(text = "上传", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurface)
-                }
+                Text(text = startLabel, fontSize = 9.sp, color = labelColor, fontFamily = FontFamily.Monospace)
+                Text(text = midLabel, fontSize = 9.sp, color = labelColor, fontFamily = FontFamily.Monospace)
+                Text(text = "现在", fontSize = 9.sp, color = labelColor, fontWeight = FontWeight.Medium)
             }
         }
     }
